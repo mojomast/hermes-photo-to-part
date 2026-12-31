@@ -12,7 +12,7 @@ from pathlib import Path
 import trimesh
 
 from evals.runner import HermesV0217Context, load_plugin_register, registration_report
-from photopart.tools import TOOL_NAMES, _call_register_tool, register_tools, tool_specs, validate_tool
+from photopart.tools import TOOL_NAMES, _call_register_tool, declare_tools, tool_specs, validate_tool
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugin"
@@ -66,7 +66,7 @@ class RegisterCompatTests(unittest.TestCase):
     def test_version_is_0_1_19(self):
         from photopart import __version__
 
-        self.assertEqual(__version__, "0.1.23")
+        self.assertEqual(__version__, "0.2.0")
 
     def test_six_tools_register_against_hermes_v0217(self):
         ctx = HermesV0217Context()
@@ -84,7 +84,7 @@ class RegisterCompatTests(unittest.TestCase):
         specs = tool_specs()
         original = specs[0]["schema"]["description"]
         ctx = _Recording(_accepting_output_schema)
-        register_tools(ctx)
+        declare_tools(ctx)
         self.assertEqual(len(ctx.tools), 6)
         self.assertEqual([item["name"] for item in ctx.tools], list(TOOL_NAMES))
         self.assertEqual(specs[0]["schema"]["description"], original)
@@ -118,7 +118,7 @@ class RegisterCompatTests(unittest.TestCase):
                 }
             )
 
-        register_tools(type("Ctx", (), {"register_tool": staticmethod(register_tool)})())
+        declare_tools(type("Ctx", (), {"register_tool": staticmethod(register_tool)})())
         self.assertEqual(len(seen), 6)
         self.assertEqual([item["name"] for item in seen], list(TOOL_NAMES))
         for item in seen:

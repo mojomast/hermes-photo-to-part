@@ -1680,7 +1680,7 @@ def _call_register_tool(register, **kwargs) -> None:
     raise TypeError(f"register_tool rejected optional keywords: {names}")
 
 
-def register_tools(ctx) -> None:
+def declare_tools(ctx) -> None:
     """Register the mesh tools. Names match plugin.yaml provides_tools."""
     register = ctx.register_tool
     for spec in tool_specs():

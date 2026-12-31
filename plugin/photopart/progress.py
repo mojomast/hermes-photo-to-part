@@ -637,11 +637,12 @@ def _broadcast(state: dict) -> None:
         "updated": state.get("updated"),
     }
     try:
-        from hermes_cli.plugin_events import broadcast_plugin_event
+        from photopart import hermes_adapter
+        services = hermes_adapter.services()
     except Exception:
         return
     try:
-        broadcast_plugin_event("photo-to-part", "run.updated", payload)
+        services.events.emit("run.updated", payload)
     except Exception:
         return
 

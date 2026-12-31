@@ -18,7 +18,7 @@ from photopart.overlay import _write_overlay
 from photopart.printability import check_printability
 from photopart.render import run_render
 from photopart.score import compute_score
-from photopart.tools import register_tools, tool_specs, validate_tool
+from photopart.tools import declare_tools, tool_specs, validate_tool
 from photopart.validate import run_validate
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -137,7 +137,7 @@ class ToolContractTests(unittest.TestCase):
                 self.tools.append(kwargs)
 
         ctx = Ctx()
-        register_tools(ctx)
+        declare_tools(ctx)
         self.assertEqual([item["name"] for item in ctx.tools], names)
         for item in ctx.tools:
             schema = item["output_schema"]

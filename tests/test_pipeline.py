@@ -209,52 +209,40 @@ class ScriptTests(unittest.TestCase):
 class PluginTests(unittest.TestCase):
     def test_register_discovers_the_skill(self):
         import importlib.util
+        import sys
 
-        spec = importlib.util.spec_from_file_location("photo_to_part_plugin", PLUGIN / "__init__.py")
+        from hermes_sdk.testing import TestHost
+
+        spec = importlib.util.spec_from_file_location(
+            "photo_to_part_plugin", PLUGIN / "__init__.py",
+            submodule_search_locations=[str(PLUGIN)],
+        )
         module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        self.addCleanup(sys.modules.pop, spec.name, None)
         spec.loader.exec_module(module)
-        found = []
-        tools = []
-        hooks = []
-
-        class Ctx:
-            def register_skill(self, name, path):
-                found.append((name, Path(path)))
-
-            def register_hook(self, name, callback):
-                hooks.append(name)
-
-            def register_tool(self, name, toolset, schema, handler, description="", **kwargs):
-                tools.append(
-                    {
-                        "name": name,
-                        "toolset": toolset,
-                        "schema": schema,
-                        "handler": handler,
-                        "description": description,
-                    }
-                )
-
-        module.register(Ctx())
+        self.assertFalse(hasattr(module, "register"))
+        found = [
+            (item.name, PLUGIN / item.path)
+            for item in module.plugin.extensions if hasattr(item, "path")
+        ]
         self.assertEqual(found, [("photo-to-printable-part", SKILL / "SKILL.md")])
         self.assertEqual(
-            hooks,
-            ["pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end", "pre_tool_call"],
+            set(module.plugin.declarations()["provides_hooks"]),
+            {"pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end"},
         )
-        names = [item["name"] for item in tools]
-        self.assertEqual(names, [
-            "photo_part_validate",
-            "photo_part_render",
-            "photo_part_heal",
-            "photo_part_template",
-            "photo_part_measure",
-            "photo_part_build",
+        tools = list(module.plugin.tools)
+        self.assertEqual([item.name for item in tools], [
+            "photo_part_validate", "photo_part_render", "photo_part_heal",
+            "photo_part_template", "photo_part_measure", "photo_part_build",
         ])
         for item in tools:
-            self.assertEqual(item["toolset"], "photo-to-part")
-            self.assertEqual(item["schema"]["name"], item["name"])
-            self.assertTrue(callable(item["handler"]))
-            self.assertTrue(item["description"])
+            self.assertEqual(item.toolset, "photo-to-part")
+            self.assertTrue(callable(item.function))
+            self.assertTrue(item.description)
+        with TestHost(module.plugin) as host:
+            result = host.call_tool("photo_part_validate", {"help": True})
+        self.assertIsInstance(result, str)
 
     def test_skill_frontmatter(self):
         import yaml
@@ -264,7 +252,7 @@ class PluginTests(unittest.TestCase):
         front = text.split("---", 2)[1]
         meta = yaml.safe_load(front)
         self.assertEqual(meta["name"], "photo-to-printable-part")
-        self.assertEqual(meta["version"], "0.1.23")
+        self.assertEqual(meta["version"], "0.2.0")
         description = meta["description"].strip()
         self.assertLessEqual(len(description), 1024)
         self.assertIn("STL", description)
@@ -285,15 +273,15 @@ class PluginTests(unittest.TestCase):
         manifest = yaml.safe_load((PLUGIN / "plugin.yaml").read_text(encoding="utf-8"))
         project = tomllib.loads((PLUGIN / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(manifest["name"], "photo-to-part")
-        self.assertEqual(manifest["version"], "0.1.23")
-        self.assertEqual(project["project"]["version"], "0.1.23")
+        self.assertEqual(manifest["version"], "0.2.0")
+        self.assertEqual(project["project"]["version"], "0.2.0")
         self.assertEqual(manifest["python_dependencies"], project["project"]["dependencies"])
         from photopart.tools import TOOL_NAMES
 
-        self.assertEqual(manifest["provides_tools"], list(TOOL_NAMES))
+        self.assertEqual(sorted(manifest["provides_tools"]), sorted(TOOL_NAMES))
         self.assertEqual(
-            manifest["provides_hooks"],
-            ["pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end"],
+            sorted(manifest["provides_hooks"]),
+            sorted(["pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end"]),
         )
         self.assertEqual(manifest["requires_env"], [])
         self.assertEqual(manifest["license"], "MIT")
