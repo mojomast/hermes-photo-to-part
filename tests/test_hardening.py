@@ -116,10 +116,14 @@ class OutputPathTests(unittest.TestCase):
         fake_safety.get_write_denied_error = (
             lambda path: f"Write denied: '{path}'" if Path(path).name == "protected.json" else None
         )
-        saved = {name: sys.modules.get(name) for name in ("agent", "agent.file_safety")}
-        sys.modules["agent"] = fake_agent
-        sys.modules["agent.file_safety"] = fake_safety
-        try:
+        from photopart import hermes_adapter
+
+        services = hermes_adapter._shared.activation
+        fake = types.SimpleNamespace(
+            profile_home=services.profile_home if services is not None else Path("/nonexistent"),
+            policy=types.SimpleNamespace(check_write=lambda path: fake_safety.get_write_denied_error(path)),
+        )
+        with hermes_adapter.bind(fake):
             with tempfile.TemporaryDirectory() as raw:
                 with self.assertRaises(ValueError):
                     absolute_path(Path(raw) / "protected.json")
@@ -134,12 +138,6 @@ class OutputPathTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     write_sidecar(mesh, {"ok": True, "failures": []})
                 self.assertFalse(Path(str(mesh) + ".validate.json").exists())
-        finally:
-            for name, module in saved.items():
-                if module is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = module
 
 
 if __name__ == "__main__":

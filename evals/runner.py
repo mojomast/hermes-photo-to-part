@@ -111,16 +111,36 @@ class HermesV0217Context:
 
 
 def load_plugin_register():
-    """Load the plugin entrypoint (``__init__.py`` ``register``)."""
-    spec = importlib.util.spec_from_file_location("photo_to_part_plugin", REPO / "plugin" / "__init__.py")
+    """Load the SDK plugin and return a callback that inspects its tools."""
+    plugin_dir = REPO / "plugin"
+    spec = importlib.util.spec_from_file_location(
+        "photo_to_part_plugin", plugin_dir / "__init__.py",
+        submodule_search_locations=[str(plugin_dir)],
+    )
     if spec is None or spec.loader is None:
-        raise ImportError("could not load the plugin register entrypoint")
+        raise ImportError("could not load the plugin SDK entrypoint")
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    register = getattr(module, "register", None)
-    if register is None:
-        raise ImportError("plugin entrypoint has no register(ctx)")
-    return register
+    if getattr(module, "plugin", None) is None:
+        raise ImportError("plugin entrypoint has no SDK plugin")
+
+    def inspect_declarations(ctx):
+        # Compatibility recordings exercise the internal declaration helper.
+        if not isinstance(ctx, HermesV0217Context):
+            module.declare_tools(ctx)
+            return
+        for item in module.plugin.tools:
+            ctx.register_tool(
+                name=item.name, toolset=item.toolset,
+                schema={"name": item.name, **item.schema},
+                handler=item.function, description=item.description, emoji=item.emoji,
+            )
+        for item in module.plugin.extensions:
+            if hasattr(item, "path"):
+                ctx.register_skill(item.name, str(plugin_dir / item.path))
+
+    return inspect_declarations
 
 
 def registration_report() -> dict:

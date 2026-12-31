@@ -1,5 +1,6 @@
 name: photo-to-part
-version: "0.1.23"
+version: "0.2.0"
+requires_hermes: ">=1.1.0"
 description: >-
   Skill id photo-to-part:photo-to-printable-part. Pass that exact string
   only to skill_view. Do not pass it to skills_list, and do not add a
@@ -26,18 +27,18 @@ tags:
 manifest_version: 2
 api_version: 1
 provides_tools:
-  - photo_part_validate
-  - photo_part_render
-  - photo_part_heal
-  - photo_part_template
-  - photo_part_measure
   - photo_part_build
+  - photo_part_heal
+  - photo_part_measure
+  - photo_part_render
+  - photo_part_template
+  - photo_part_validate
 provides_hooks:
-  - pre_tool_call
-  - post_tool_call
-  - transform_tool_result
-  - pre_llm_call
   - on_session_end
+  - post_tool_call
+  - pre_llm_call
+  - pre_tool_call
+  - transform_tool_result
 provides_middleware: []
 requires_env: []
 # Kept in step with pyproject.toml beside this file. That file is what

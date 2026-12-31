@@ -32,3 +32,10 @@ def route_run(run_id: str):
 @router.get("/media")
 def route_media(run: str, path: str):
     return read_media(run, path)
+
+
+from photopart import hermes_adapter as _sdk
+
+dashboard_backend = _sdk.dashboard_backend(router)
+_routes = router
+del router

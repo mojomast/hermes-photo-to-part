@@ -53,13 +53,11 @@ def hermes_home() -> Path | None:
     tests) this returns None. There is no ``~/.hermes`` fallback, so the
     plugin never guesses a profile.
     """
+    from photopart import hermes_adapter
+
     try:
-        from hermes_constants import get_hermes_home
+        return hermes_adapter.profile_home().expanduser().resolve()
     except ImportError:
-        return None
-    try:
-        return Path(get_hermes_home()).expanduser().resolve()
-    except Exception:
         return None
 
 
@@ -70,15 +68,12 @@ def state_dir() -> Path | None:
     which resolves the same path and follows the active profile. None outside
     Hermes, so nothing shared is written then.
     """
+    from photopart import hermes_adapter
+
     try:
-        from plugins.plugin_storage import plugin_data_dir
+        return Path(hermes_adapter.services().data_dir).resolve()
     except ImportError:
-        plugin_data_dir = None
-    if plugin_data_dir is not None:
-        try:
-            return Path(plugin_data_dir(PLUGIN_ID)).resolve()
-        except Exception:
-            pass
+        pass
     home = hermes_home()
     if home is None:
         return None
@@ -143,12 +138,14 @@ def under_cache(path: Path) -> bool:
 
 
 def write_denied(path: Path) -> str | None:
-    """Hermes's write denylist verdict, or None outside Hermes."""
+    # Hermes's write denylist verdict, or None outside Hermes.
+    from photopart import hermes_adapter
+
     try:
-        from agent.file_safety import get_write_denied_error
+        services = hermes_adapter.services()
     except ImportError:
         return None
-    return get_write_denied_error(str(path))
+    return services.policy.check_write(str(path))
 
 
 def refuse_protected(path: Path) -> Path:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import os
 import sqlite3
 import tempfile
@@ -179,12 +180,21 @@ class HookTests(unittest.TestCase):
     def test_register_lists_the_three_hooks(self):
         ctx = HermesV0217Context()
         load_plugin_register()(ctx)
+        module = sys.modules["photo_to_part_plugin"]
         self.assertEqual(
-            [name for name, _callback in ctx.hooks],
-            ["pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end", "pre_tool_call"],
+            set(module.plugin.declarations()["provides_hooks"]),
+            {"pre_tool_call", "post_tool_call", "transform_tool_result", "pre_llm_call", "on_session_end"},
         )
-        self.assertEqual(ctx.hooks[0][1].__name__, "on_pre_tool_call")
-        self.assertEqual(ctx.hooks[-1][1].__name__, "approve_build")
+        from hermes_sdk import tool
+        from hermes_sdk.testing import TestHost
+
+        with TestHost(module.plugin) as host:
+            result = host.fire_hook(tool.before_call, {
+                "tool_name": "photo_part_build",
+                "args": {"script": "build.py"},
+                "session_id": "approval-test",
+            })
+        self.assertEqual(result[0]["action"], "approve")
         self.assertEqual(len(ctx.tools), 6)
 
 

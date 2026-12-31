@@ -1,6 +1,8 @@
 """Hermes plugin entrypoint. Registers the skill and the mesh tools."""
 
 import json
+import sys
+import threading
 from pathlib import Path
 
 _HELP_MODES = {"help", "describe"}
@@ -92,50 +94,116 @@ def approve_build(tool_name: str = "", args: dict | None = None, **kwargs):
     return _note_gate(decision, project)
 
 
-def register(ctx) -> None:
-    """Register skills/<name>/SKILL.md and the photo_part_* tools.
+from hermes_sdk import HookContext, Plugin, tool, turn
+from hermes_sdk.hooks import ModifyArgs, ReplaceResult, RequestApproval, ToolBlock
 
-    The skill call is the two-argument form, which both current and older
-    Hermes builds accept. A skill name cannot contain a colon, so the mistaken
-    id ``plugin:photo-to-part:photo-to-printable-part`` cannot be registered
-    as an alias. The description in SKILL.md is what ``skills_list`` shows,
-    and it starts with the real id ``photo-to-part:photo-to-printable-part``.
-    Hermes reads that description from the skill file.
-    Tools use the keyword form of register_tool. Hermes v0.21.7 accepts
-    name, toolset, schema, handler, description, and emoji, and rejects
-    output_schema. That keyword is passed only when the live signature
-    accepts it. trimesh is imported when a tool runs, not when the plugin
-    is registered. ``pre_tool_call`` still rewrites this skill's id.
-    ``post_tool_call`` and ``transform_tool_result`` still count the session
-    budget. A second ``pre_tool_call`` callback asks for Hermes approval
-    before ``photo_part_build`` runs a script, and before a terminal or
-    code tool runs that build directly. In a developer checkout of this
-    repository, ``pre_tool_call`` also blocks reads of that checkout's
-    ``evals/`` scoring files and ``tests/regression``. In a session that
-    used this plugin it blocks a handwritten gear or involute script until
-    ``photo_part_template`` shape ``spur_gear`` has been tried. ``pre_llm_call`` only classifies
-    that request and does not inject context. ``on_session_end`` settles
-    the Part studio pane to a terminal state when a session ends.
-    """
-    skills_dir = Path(__file__).resolve().parent / "skills"
-    if skills_dir.is_dir():
-        for child in sorted(path for path in skills_dir.iterdir() if path.is_dir()):
-            skill_md = child / "SKILL.md"
-            if skill_md.is_file():
-                ctx.register_skill(child.name, skill_md)
-    from photopart.tools import register_tools
+_ROOT = Path(__file__).resolve().parent
+if str(_ROOT) not in sys.path:
+    sys.path.append(str(_ROOT))
 
-    register_tools(ctx)
-    if hasattr(ctx, "register_hook"):
-        try:
-            from photopart.hooks import HOOKS
+from photopart import hermes_adapter as _sdk
+from photopart import hooks as _hooks
+from photopart.tools import declare_tools
 
-            for hook_name, callback in HOOKS:
-                ctx.register_hook(hook_name, callback)
-        except Exception:
-            # A Hermes build without these hooks still gets the six tools.
-            pass
-        try:
-            ctx.register_hook("pre_tool_call", approve_build)
-        except Exception:
-            return
+plugin = Plugin()
+_sdk.activate(plugin)
+_sdk.register_skills(plugin, _ROOT)
+
+
+class _Declarations:
+    def register_tool(self, **kwargs):
+        _sdk.add_tool(plugin, **kwargs)
+
+
+declare_tools(_Declarations())
+
+_pending_lock = threading.Lock()
+_rewritten = {}
+
+
+def _key(event):
+    if event.tool_call_id:
+        return (event.session_id, event.tool_call_id, event.tool_name)
+    return None
+
+
+def _payload(event):
+    data = _sdk.event_payload(event)
+    if isinstance(data.get("args"), dict):
+        return data
+    return data
+
+
+@plugin.on(tool.edit_args)
+def edit_photo_arguments(ctx: HookContext, event):
+    from photopart.skillref import rewrite_arguments
+
+    data = _payload(event)
+    args, _ = _hooks._coerce_args(data.get("args"))
+    _, misses = rewrite_arguments(str(data.get("tool_name") or ""), args)
+    if not misses:
+        return None
+    with _sdk.bind(ctx.services):
+        decision = _hooks.on_pre_tool_call(**data)
+    if isinstance(decision, dict) and decision.get("action") == "modify":
+        updated = decision.get("args")
+        updated, _ = _hooks._coerce_args(updated)
+        key = _key(event)
+        if key is not None:
+            with _pending_lock:
+                if len(_rewritten) >= 256:
+                    _rewritten.pop(next(iter(_rewritten)))
+                _rewritten[key] = True
+        return ModifyArgs(patch=updated)
+    return None
+
+
+@plugin.on(tool.before_call)
+def check_photo_call(ctx: HookContext, event):
+    data = _payload(event)
+    key = _key(event)
+    rewritten = False
+    if key is not None:
+        with _pending_lock:
+            rewritten = bool(_rewritten.pop(key, False))
+    with _sdk.bind(ctx.services):
+        # The original combined hook returned after rewriting a skill id.
+        # Its separate approval hook still ran.
+        decision = None if rewritten else _hooks.on_pre_tool_call(**data)
+        approval = None
+        if not (isinstance(decision, dict) and decision.get("action") == "block"):
+            approval = approve_build(**data)
+    for result in (decision, approval):
+        if not isinstance(result, dict):
+            continue
+        action = result.get("action")
+        if action == "block":
+            return ToolBlock(str(result.get("message") or "Blocked by photo-to-part."))
+        if action == "approve":
+            return RequestApproval(message=result.get("message"), rule_key=result.get("rule_key"))
+    return None
+
+
+@plugin.on(tool.finished)
+def photo_tool_finished(ctx: HookContext, event):
+    with _sdk.bind(ctx.services):
+        _hooks.on_post_tool_call(**_payload(event))
+
+
+@plugin.on(tool.transform_result)
+def photo_transform_result(ctx: HookContext, event):
+    with _sdk.bind(ctx.services):
+        result = _hooks.on_transform_tool_result(**_payload(event))
+    return ReplaceResult(result) if isinstance(result, str) else None
+
+
+@plugin.on(turn.before_start)
+def photo_turn_start(ctx: HookContext, event):
+    with _sdk.bind(ctx.services):
+        _hooks.on_pre_llm_call(**_payload(event))
+
+
+@plugin.on(turn.end)
+def photo_turn_end(ctx: HookContext, event):
+    with _sdk.bind(ctx.services):
+        _hooks.on_session_end(**_payload(event))
